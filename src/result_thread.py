@@ -295,7 +295,12 @@ class ResultThread(QThread):
                 elif chunk_frames >= chunk_max_frames:
                     # Fall back to the last pause only if it leaves a useful chunk.
                     cut = last_pause_cut if last_pause_cut - chunk_start >= chunk_min_frames // 3 else len(recording)
-                if cut:
+                # In a very long pause (15+ s of silence) the middle of the pause can lie
+                # before the last cut; then cut at the current frame instead (the silent
+                # chunk is skipped later). An empty chunk used to crash the recording.
+                if cut is not None and cut <= chunk_start:
+                    cut = len(recording)
+                if cut is not None and cut > chunk_start:
                     transcriber.submit(np.concatenate(recording[chunk_start:cut]))
                     chunk_start = cut
 

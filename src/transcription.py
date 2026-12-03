@@ -79,10 +79,17 @@ def create_local_model():
                                  cpu_threads=cpu_threads,
                                  download_root=None)  # Prevent automatic download
         else:
-            model = WhisperModel(local_model_options['model'],
-                                 device=device,
-                                 compute_type=compute_type,
-                                 cpu_threads=cpu_threads)
+            # Cache first: the local model is the fallback for when there is no internet,
+            # and without local_files_only the hub lookup fails before the cache is used.
+            try:
+                model = WhisperModel(local_model_options['model'], device=device,
+                                     compute_type=compute_type, cpu_threads=cpu_threads,
+                                     local_files_only=True)
+            except Exception:
+                model = WhisperModel(local_model_options['model'],  # first use: download
+                                     device=device,
+                                     compute_type=compute_type,
+                                     cpu_threads=cpu_threads)
     except Exception as e:
         ConfigManager.console_print(f'Error initializing WhisperModel: {e}')
         ConfigManager.console_print('Falling back to CPU.')
