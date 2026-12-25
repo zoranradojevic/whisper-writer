@@ -146,6 +146,8 @@ def transcribe_local(audio_data, local_model=None, previous_text=None):
 # provider: (base URL, environment variable with the key in .env, default model)
 API_PROVIDERS = {
     'groq': ('https://api.groq.com/openai/v1', 'GROQ_API_KEY', 'whisper-large-v3'),
+    # Same key, but its own daily quota (100 requests on the free plan); see _api_providers.
+    'groq-turbo': ('https://api.groq.com/openai/v1', 'GROQ_API_KEY', 'whisper-large-v3-turbo'),
     'openai': ('https://api.openai.com/v1', 'OPENAI_API_KEY', 'gpt-4o-transcribe'),
     'elevenlabs': ('https://api.elevenlabs.io/v1', 'ELEVENLABS_API_KEY', 'scribe_v2'),
 }
@@ -173,6 +175,10 @@ def _api_providers():
     fallback = (api.get('fallback_provider') or '').lower()
     if fallback and fallback not in providers:
         providers.append(fallback)
+    # Groq counts the free daily limit per model, so its second model takes over
+    # when the first one is used up (transcribe_raw tries it only after a 429).
+    if 'groq' in providers and 'groq-turbo' not in providers:
+        providers.insert(providers.index('groq') + 1, 'groq-turbo')
     return providers
 
 
@@ -362,13 +368,20 @@ def transcribe_raw(audio_data, local_model=None, previous_text=None):
 
     global last_source
     if ConfigManager.get_config_value('model_options', 'use_api'):
-        for provider in _api_providers():
+        groq_limit_reached = False
+        providers = _api_providers()
+        for provider in providers:
+            # Without internet or a valid key the second Groq model would fail the same way.
+            if provider == 'groq-turbo' and 'groq' in providers and not groq_limit_reached:
+                continue
             try:
                 text = transcribe_api(audio_data, previous_text, provider)
                 last_source = provider
                 return _strip_hallucinations(text, provider)
             except Exception as e:
                 # No internet, bad key, free quota used up... dictation must still work.
+                if provider == 'groq':
+                    groq_limit_reached = getattr(e, 'status_code', None) == 429
                 ConfigManager.console_print(f'{provider} failed ({e}); trying the next option.')
         local_model = local_model or _fallback_local_model()
     last_source = 'local'
